@@ -1,0 +1,8 @@
+# 绝不提交任何客户/产品材料与生成产物（本仓库是公开的）
+样例/
+sample/
+*.pdf
+*.zip
+*.csv
+.DS_Store
+.claude/

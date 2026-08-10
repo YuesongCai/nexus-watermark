@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Nexus 文件水印 &amp; 溯源分发工具</title>
+<meta name="description" content="给 PDF 加机构水印与「严禁转发」标记，按接收方生成唯一编号，可反查外流源头。全程浏览器本地处理，文件不上传。" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%2313315C'/><text y='68' x='50' text-anchor='middle' font-size='54' font-family='Helvetica' font-weight='700' fill='%23D4FF3D'>N</text></svg>" />
+<style>
+  :root{
+    --cream:#FBF9F3; --cream-2:#F1EEE4;
+    --ink:#1B1B1B; --navy:#13315C;
+    --lime:#D4FF3D; --lime-2:#B8FF3A;
+    --olive:#508400; --forest:#204732;
+    --line:rgba(27,27,27,.12); --line-strong:rgba(27,27,27,.22);
+    --muted:rgba(27,27,27,.55);
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;background:var(--cream);color:var(--ink);
+    font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",Segoe UI,Roboto,sans-serif;
+    -webkit-font-smoothing:antialiased;overflow:hidden;
+  }
+  header{
+    display:flex;align-items:center;gap:14px;height:56px;
+    padding:0 22px;border-bottom:1px solid var(--line);background:var(--cream);
+  }
+  .brand{display:flex;align-items:baseline;gap:10px;min-width:0}
+  .brand b{font-size:16px;letter-spacing:.02em;color:var(--navy);white-space:nowrap}
+  .brand span{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tag{
+    margin-left:auto;font-size:11px;letter-spacing:.06em;
+    background:var(--lime);color:var(--forest);padding:5px 11px;border-radius:999px;font-weight:700;white-space:nowrap
+  }
+  main{display:grid;grid-template-columns:minmax(340px,400px) 1fr;height:calc(100vh - 56px)}
+
+  .panel{display:flex;flex-direction:column;overflow:hidden;border-right:1px solid var(--line)}
+  .scroll{flex:1;overflow-y:auto;padding:18px 22px 26px}
+  .actions{border-top:1px solid var(--line);padding:13px 22px 15px;background:var(--cream)}
+
+  h3{font-size:11px;letter-spacing:.1em;color:var(--muted);margin:22px 0 10px;font-weight:700}
+  h3:first-child{margin-top:0}
+  label{display:block;font-size:12px;color:var(--muted);margin:0 0 5px}
+  input[type=text],textarea,select{
+    width:100%;padding:9px 11px;border:1px solid var(--line-strong);border-radius:8px;
+    background:#fff;color:var(--ink);font:inherit;font-size:13px
+  }
+  textarea{resize:vertical;min-height:62px;line-height:1.45}
+  input:focus,textarea:focus,select:focus{outline:2px solid var(--lime-2);outline-offset:1px;border-color:transparent}
+  .field{margin-bottom:14px}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .hint{font-size:11px;color:var(--muted);margin-top:5px;line-height:1.5}
+
+  #drop{border:1.5px dashed var(--line-strong);border-radius:12px;background:#fff;padding:20px 16px;text-align:center;cursor:pointer;transition:.15s}
+  #drop:hover,#drop.over{border-color:var(--olive)}
+  #drop.over{box-shadow:inset 0 0 0 3px rgba(184,255,58,.35)}
+  #drop b{display:block;font-size:13px;margin-bottom:4px}
+  #drop small{color:var(--muted);font-size:11.5px}
+  .files{margin-top:10px;display:flex;flex-direction:column;gap:6px}
+  .file{display:flex;align-items:center;gap:8px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:12px;cursor:pointer}
+  .file.sel{border-color:var(--olive);box-shadow:inset 0 0 0 1px var(--olive)}
+  .file span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .file em{color:var(--muted);font-style:normal;font-size:11px}
+  .file button{border:0;background:transparent;cursor:pointer;color:var(--muted);font-size:16px;line-height:1;padding:0 2px}
+  .file button:hover{color:#b00}
+
+  .slider{display:flex;align-items:center;gap:10px}
+  .slider input[type=range]{flex:1;accent-color:var(--olive);min-width:0}
+  .slider output{font-variant-numeric:tabular-nums;font-size:12px;color:var(--muted);min-width:42px;text-align:right}
+
+  .swatches{display:flex;gap:8px;flex-wrap:wrap}
+  .sw{width:26px;height:26px;border-radius:50%;border:2px solid transparent;cursor:pointer;box-shadow:inset 0 0 0 1px var(--line-strong)}
+  .sw.on{border-color:var(--ink)}
+
+  .check{display:flex;align-items:flex-start;gap:8px;margin-bottom:9px;font-size:12.5px;cursor:pointer}
+  .check input{margin-top:2px;accent-color:var(--olive);flex:none}
+
+  button.primary{width:100%;padding:12px;border:0;border-radius:10px;background:var(--ink);color:var(--lime);font-weight:700;font-size:14px;cursor:pointer}
+  button.primary:hover{background:#000}
+  button.primary:disabled{background:var(--line-strong);color:#fff;cursor:not-allowed}
+  button.ghost{width:100%;padding:9px;margin-top:8px;border:1px solid var(--line-strong);border-radius:10px;background:transparent;color:var(--muted);font-size:12.5px;cursor:pointer}
+  button.ghost:hover{background:#fff;color:var(--ink)}
+
+  .stage{background:var(--cream-2);display:flex;flex-direction:column;overflow:hidden;padding:14px 18px 16px}
+  .stagebar{display:flex;align-items:center;gap:9px;margin-bottom:10px;font-size:12px;color:var(--muted);flex:none}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--olive);flex:none}
+  .dot.busy{background:#d99a00;animation:pulse .7s infinite alternate}
+  @keyframes pulse{to{opacity:.2}}
+  .pager{margin-left:auto;display:flex;align-items:center;gap:6px}
+  .pager button{border:1px solid var(--line-strong);background:#fff;border-radius:6px;width:24px;height:24px;cursor:pointer;color:var(--ink);line-height:1}
+  .pager button:disabled{opacity:.35;cursor:default}
+  #wrap{flex:1;overflow:auto;display:flex;align-items:flex-start;justify-content:center;padding:4px;min-height:0;position:relative}
+  #pv{background:#fff;box-shadow:0 2px 14px rgba(0,0,0,.10);border-radius:2px;display:none}
+  .empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:var(--muted);text-align:center;padding:30px}
+  .empty b{font-size:15px;color:var(--ink)}
+  .ledger{margin-top:10px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:11.5px;color:var(--muted);max-height:132px;overflow:auto;display:none;flex:none}
+  .ledger table{width:100%;border-collapse:collapse}
+  .ledger td{padding:3px 6px;border-bottom:1px solid var(--line)}
+  .ledger td:first-child{color:var(--ink);font-weight:600;white-space:nowrap}
+  .ledger code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--forest)}
+  .warn{background:#fff3cd;border:1px solid #ffe08a;color:#664d03;border-radius:8px;padding:9px 11px;font-size:12px;margin-bottom:12px;display:none}
+
+  @media (max-width:820px){
+    body{overflow:auto}
+    main{grid-template-columns:1fr;height:auto}
+    .panel{overflow:visible;border-right:0;border-bottom:1px solid var(--line)}
+    .scroll{overflow:visible}
+    .stage{height:78vh}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <b>Nexus 文件水印 &amp; 溯源分发</b>
+    <span>PDF Watermark &amp; Traceable Distribution</span>
+  </div>
+  <div class="tag">本地处理 · 文件不出电脑</div>
+</header>
+
+<main>
+  <!-- ============ 左：控制面板 ============ -->
+  <section class="panel">
+    <div class="scroll">
+      <div class="warn" id="warnBox"></div>
+
+      <h3>1 · 选择文件</h3>
+      <div id="drop">
+        <b>拖 PDF 到这里，或点击选择</b>
+        <small>支持多份；全部在浏览器本地处理，不上传任何服务器</small>
+        <input type="file" id="fileInput" accept="application/pdf" multiple hidden />
+      </div>
+      <div class="files" id="fileList"></div>
+
+      <h3>2 · 水印内容</h3>
+      <div class="field">
+        <label>机构名称（主水印）</label>
+        <input type="text" id="org" value="NEXUS HONG KONG" />
+      </div>
+      <div class="field">
+        <label>警示语</label>
+        <input type="text" id="warnText" value="严禁转发 · DO NOT FORWARD" />
+      </div>
+      <div class="field">
+        <label>接收方（每行一个 = 生成一份专属文件，可留空）</label>
+        <textarea id="recipients" placeholder="陈先生 / chen@client.com&#10;李女士 / li@family-office.hk"></textarea>
+        <div class="hint">每个接收方拿到的文件带各自姓名 + 唯一编号；一旦材料外流，凭编号可反查是谁发出去的。留空则只生成一份通用版。</div>
+      </div>
+      <div class="field">
+        <label>页脚合规声明</label>
+        <select id="declPreset">
+          <option value="本材料含 Nexus 独家产品数据与尽调结论，仅供指定接收方参阅，未经书面授权严禁转发、复制或截取">Nexus 独家数据 · 严禁转发</option>
+          <option value="专业投资者专用 · 本材料不构成要约、招揽或投资建议，过往业绩不代表未来表现">专业投资者专用 · 非投资建议</option>
+          <option value="Nexus 内部参考资料 · 仅限内部流转，不得对外分发">内部参考 · 仅限内部流转</option>
+          <option value="__custom">自定义…</option>
+        </select>
+        <input type="text" id="declCustom" style="margin-top:8px;display:none" placeholder="输入自定义声明" />
+      </div>
+
+      <h3>3 · 样式</h3>
+      <div class="field">
+        <label>颜色</label>
+        <div class="swatches" id="swatches"></div>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label>透明度</label>
+          <div class="slider"><input type="range" id="opacity" min="3" max="40" value="12" /><output id="opacityV"></output></div>
+        </div>
+        <div class="field">
+          <label>倾斜角度</label>
+          <div class="slider"><input type="range" id="angle" min="-60" max="60" value="-30" /><output id="angleV"></output></div>
+        </div>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label>字号</label>
+          <div class="slider"><input type="range" id="size" min="10" max="42" value="20" /><output id="sizeV"></output></div>
+        </div>
+        <div class="field">
+          <label>密度</label>
+          <div class="slider"><input type="range" id="density" min="1" max="10" value="5" /><output id="densityV"></output></div>
+        </div>
+      </div>
+
+      <h3>4 · 溯源标记</h3>
+      <label class="check"><input type="checkbox" id="optFooter" checked /><span>底部盖印条：机构 · 接收方 · 唯一编号 · 时间 · 合规声明</span></label>
+      <label class="check"><input type="checkbox" id="optCorner" /><span>右上角 CONFIDENTIAL 标记</span></label>
+      <label class="check"><input type="checkbox" id="optId" checked /><span>为每份文件生成唯一编号（Doc ID），并写进 PDF 元数据</span></label>
+      <label class="check"><input type="checkbox" id="optLedger" checked /><span>导出分发台账 CSV（谁 / 哪份 / 什么编号 / 何时）</span></label>
+    </div>
+
+    <div class="actions">
+      <button class="primary" id="go" disabled>生成并下载</button>
+      <button class="ghost" id="reset">清空重来</button>
+    </div>
+  </section>
+
+  <!-- ============ 右：预览 ============ -->
+  <section class="stage">
+    <div class="stagebar">
+      <span class="dot" id="dot"></span><span id="status">等待文件…</span>
+      <span class="pager" id="pager" style="display:none">
+        <button id="prev" title="上一页">‹</button>
+        <span id="pageLabel"></span>
+        <button id="next" title="下一页">›</button>
+      </span>
+    </div>
+    <div id="wrap">
+      <canvas id="pv"></canvas>
+      <div class="empty" id="empty">
+        <b>实时预览</b>
+        <div>选择 PDF 后，这里显示加好水印的真实效果<br />改任何参数都即时重绘</div>
+      </div>
+    </div>
+    <div class="ledger" id="ledger"></div>
+  </section>
+</main>
+
+<script src="vendor/pdf-lib.min.js"></script>
+<script src="vendor/pdf.min.js"></script>
+<script>
+/* 本地 vendor 缺失时回退 CDN */
+if (typeof PDFLib === 'undefined') document.write('<script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"><\/script>');
+if (typeof pdfjsLib === 'undefined') document.write('<script src="https://unpkg.com/pdfjs-dist@3.11.174/legacy/build/pdf.min.js"><\/script>');
+/* file:// 下浏览器禁止创建 Worker：预先以普通脚本载入 worker，让 pdf.js 走主线程回退路径 */
+if (location.protocol === 'file:') document.write('<script src="vendor/pdf.worker.min.js"><\/script>');
+</script>
+
+<script>
+(function () {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+  const FONT = '"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Helvetica Neue",Arial,sans-serif';
+
+  const COLORS = [
+    ['#13315C', 'Nexus 深蓝'],
+    ['#1B1B1B', '墨黑'],
+    ['#508400', 'Nexus 橄榄'],
+    ['#B00020', '警示红'],
+    ['#8A8A8A', '中性灰'],
+  ];
+
+  if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
+
+  let files = [];              // {name, bytes}
+  let active = 0;              // 预览中的文件序号
+  let color = COLORS[0][0];
+  let pdfDoc = null, pageNum = 1, pageCount = 1;
+  let renderTask = null, renderToken = 0, timer = null;
+
+  /* ================= 工具 ================= */
+
+  const B32 = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';   // 去掉易混淆字符
+  async function makeDocId(seed) {
+    const b = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(seed)));
+    let s = '';
+    for (let i = 0; i < 8; i++) s += B32[b[i] % 32];
+    return 'NX-' + s.slice(0, 4) + '-' + s.slice(4, 8);
+  }
+
+  function stamp(d) {
+    const p = (n) => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+
+  const safeName = (s) => (s || '').replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 60);
+
+  function readSettings() {
+    const sel = $('declPreset').value;
+    return {
+      org: $('org').value.trim(),
+      warn: $('warnText').value.trim(),
+      decl: sel === '__custom' ? $('declCustom').value.trim() : sel,
+      opacity: +$('opacity').value / 100,
+      angle: +$('angle').value,
+      size: +$('size').value,
+      density: +$('density').value,
+      footer: $('optFooter').checked,
+      corner: $('optCorner').checked,
+      useId: $('optId').checked,
+      color: color,
+    };
+  }
+
+  const recipientList = () => $('recipients').value.split('\n').map((s) => s.trim()).filter(Boolean);
+
+  /* ============ 水印图层（预览与导出共用同一套绘制） ============ */
+
+  function drawLayer(wPt, hPt, S, o, recipient, docId, when) {
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(wPt * S);
+    cv.height = Math.round(hPt * S);
+    const c = cv.getContext('2d');
+    c.scale(S, S);
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+
+    /* --- 平铺斜向水印 --- */
+    const lines = [o.org, o.warn].filter(Boolean);
+    if (recipient) lines.push(recipient);
+
+    if (lines.length) {
+      c.save();
+      c.globalAlpha = o.opacity;
+      c.fillStyle = o.color;
+      c.translate(wPt / 2, hPt / 2);
+      c.rotate((o.angle * Math.PI) / 180);
+
+      const fontFor = (i) => (i === 0 ? '700 ' + o.size : '500 ' + o.size * 0.62) + 'px ' + FONT;
+      let blockW = 0;
+      lines.forEach((t, i) => { c.font = fontFor(i); blockW = Math.max(blockW, c.measureText(t).width); });
+
+      const lineH = o.size * 0.92;
+      const blockH = o.size + (lines.length - 1) * lineH;
+      const gap = 2.6 - o.density * 0.2;                        // 密度 1(疏) → 10(密)
+      const stepX = blockW * (1 + Math.max(0.25, gap * 0.55));
+      const stepY = blockH + o.size * (1.9 + gap * 1.5);
+      const reach = Math.sqrt(wPt * wPt + hPt * hPt) / 2 + Math.max(stepX, stepY);
+
+      for (let y = -reach; y <= reach; y += stepY) {
+        const off = (Math.round(y / stepY) % 2) * stepX * 0.5;  // 错行排列，更难裁掉
+        for (let x = -reach; x <= reach; x += stepX) {
+          lines.forEach((t, i) => { c.font = fontFor(i); c.fillText(t, x + off, y + i * lineH); });
+        }
+      }
+      c.restore();
+    }
+
+    /* --- 右上角 CONFIDENTIAL --- */
+    if (o.corner) {
+      c.save();
+      c.globalAlpha = 0.55; c.fillStyle = o.color;
+      c.textAlign = 'right'; c.font = '700 8px ' + FONT;
+      c.fillText('C O N F I D E N T I A L', wPt - 20, 15);
+      c.restore();
+    }
+
+    /* --- 底部盖印条 --- */
+    if (o.footer) {
+      const barH = 22, y0 = hPt - barH;
+      c.save();
+      c.globalAlpha = 0.94; c.fillStyle = '#FBF9F3';
+      c.fillRect(0, y0, wPt, barH);
+      c.globalAlpha = 1; c.fillStyle = o.color;
+      c.fillRect(0, y0, wPt, 1.2);
+
+      const left = [];
+      if (o.org) left.push(o.org);
+      if (recipient) left.push('仅供 ' + recipient + ' 参阅');
+      if (o.warn) left.push(o.warn);
+
+      c.textAlign = 'left'; c.textBaseline = 'middle';
+      c.font = '700 7.6px ' + FONT; c.fillStyle = o.color;
+      c.fillText(left.join('   ·   '), 20, y0 + 8.5);
+      c.font = '500 6.6px ' + FONT; c.fillStyle = 'rgba(27,27,27,.68)';
+      c.fillText(o.decl || '', 20, y0 + 16.5);
+
+      c.textAlign = 'right';
+      c.font = '700 7.6px ' + FONT; c.fillStyle = o.color;
+      if (docId) c.fillText(docId, wPt - 20, y0 + 8.5);
+      c.font = '500 6.6px ' + FONT; c.fillStyle = 'rgba(27,27,27,.68)';
+      c.fillText(when, wPt - 20, y0 + 16.5);
+      c.restore();
+    }
+
+    return cv;
+  }
+
+  const canvasToPng = (cv) => new Promise((res) => cv.toBlob((b) => b.arrayBuffer().then((ab) => res(new Uint8Array(ab))), 'image/png'));
+
+  /* ================= 生成带水印的 PDF ================= */
+
+  async function watermark(srcBytes, o, recipient, docId, when, S) {
+    const { PDFDocument, degrees } = PDFLib;
+    const doc = await PDFDocument.load(srcBytes, { ignoreEncryption: true });
+
+    const cache = new Map();   // 相同尺寸的页面复用同一张水印图，只嵌入一次
+    for (const p of doc.getPages()) {
+      const { width, height } = p.getSize();
+      const rot = ((p.getRotation().angle % 360) + 360) % 360;
+      const swap = rot === 90 || rot === 270;
+      const key = width + 'x' + height + '@' + rot;
+      if (!cache.has(key)) {
+        const cv = drawLayer(swap ? height : width, swap ? width : height, S, o, recipient, docId, when);
+        cache.set(key, await doc.embedPng(await canvasToPng(cv)));
+      }
+      const img = cache.get(key);
+      const opts = { x: 0, y: 0, width: width, height: height };
+      if (rot === 90)  Object.assign(opts, { x: width, y: 0,      rotate: degrees(90),  width: height, height: width });
+      if (rot === 180) Object.assign(opts, { x: width, y: height, rotate: degrees(180) });
+      if (rot === 270) Object.assign(opts, { x: 0,     y: height, rotate: degrees(270), width: height, height: width });
+      p.drawImage(img, opts);
+    }
+
+    doc.setProducer('Nexus Watermark Tool');
+    doc.setCreator(o.org || 'Nexus');
+    if (docId) doc.setKeywords([docId, recipient || 'GENERAL', o.warn].filter(Boolean));
+    if (o.decl) doc.setSubject(o.decl);
+    doc.setModificationDate(new Date());
+    return doc.save();
+  }
+
+  /* ================= 极简 ZIP（store：PDF 本身已压缩） ================= */
+
+  const CRC_T = (() => {
+    const t = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+    return t;
+  })();
+  const crc32 = (b) => { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = CRC_T[(c ^ b[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+
+  function zip(entries) {
+    const enc = new TextEncoder(), parts = [], central = [];
+    let offset = 0;
+    for (const e of entries) {
+      const name = enc.encode(e.name), data = e.data, crc = crc32(data);
+      const lh = new DataView(new ArrayBuffer(30));
+      lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true);
+      lh.setUint32(14, crc, true); lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true);
+      lh.setUint16(26, name.length, true);
+      parts.push(new Uint8Array(lh.buffer), name, data);
+
+      const ch = new DataView(new ArrayBuffer(46));
+      ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true);
+      ch.setUint32(16, crc, true); ch.setUint32(20, data.length, true); ch.setUint32(24, data.length, true);
+      ch.setUint16(28, name.length, true); ch.setUint32(42, offset, true);
+      central.push(new Uint8Array(ch.buffer), name);
+      offset += 30 + name.length + data.length;
+    }
+    let cdSize = 0; central.forEach((p) => (cdSize += p.length));
+    const eo = new DataView(new ArrayBuffer(22));
+    eo.setUint32(0, 0x06054b50, true);
+    eo.setUint16(8, entries.length, true); eo.setUint16(10, entries.length, true);
+    eo.setUint32(12, cdSize, true); eo.setUint32(16, offset, true);
+    return new Blob([...parts, ...central, new Uint8Array(eo.buffer)], { type: 'application/zip' });
+  }
+
+  function download(blob, name) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+
+  /* ================= 预览 ================= */
+
+  const setStatus = (t, busy) => { $('status').textContent = t; $('dot').className = 'dot' + (busy ? ' busy' : ''); };
+
+  function showWarn(msg) {
+    const w = $('warnBox');
+    if (!msg) { w.style.display = 'none'; return; }
+    w.textContent = msg; w.style.display = 'block';
+  }
+
+  async function loadDoc() {
+    if (!files.length) { pdfDoc = null; return; }
+    if (renderTask) { try { renderTask.cancel(); } catch (e) {} renderTask = null; }
+    setStatus('正在解析 PDF…', true);
+    // 传副本：pdf.js 会接管（detach）传入的 buffer
+    pdfDoc = await pdfjsLib.getDocument({ data: files[active].bytes.slice(0) }).promise;
+    pageCount = pdfDoc.numPages;
+    pageNum = 1;
+    $('pager').style.display = pageCount > 1 ? 'flex' : 'none';
+  }
+
+  async function renderPreview() {
+    if (!pdfDoc) return;
+    const token = ++renderToken;
+    const o = readSettings();
+    try {
+      const page = await pdfDoc.getPage(pageNum);
+      if (token !== renderToken) return;
+      const base = page.getViewport({ scale: 1 });
+      const box = $('wrap');
+      const fit = Math.min((box.clientWidth - 16) / base.width, (box.clientHeight - 16) / base.height);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const vp = page.getViewport({ scale: Math.max(0.15, fit) * dpr });
+
+      const cv = $('pv'), ctx = cv.getContext('2d');
+      cv.width = Math.floor(vp.width); cv.height = Math.floor(vp.height);
+      cv.style.width = Math.floor(vp.width / dpr) + 'px';
+      cv.style.height = Math.floor(vp.height / dpr) + 'px';
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+
+      if (renderTask) { try { renderTask.cancel(); } catch (e) {} }
+      renderTask = page.render({ canvasContext: ctx, viewport: vp });
+      await renderTask.promise;
+      renderTask = null;
+      if (token !== renderToken) return;
+
+      const rcp = recipientList()[0] || '';
+      const id = o.useId ? await makeDocId(files[active].name + '|' + rcp + '|' + o.org + '|preview') : '';
+      if (token !== renderToken) return;
+      const layer = drawLayer(base.width, base.height, vp.scale, o, rcp, id, stamp(new Date()));
+      ctx.drawImage(layer, 0, 0, cv.width, cv.height);
+
+      cv.style.display = 'block'; $('empty').style.display = 'none';
+      $('pageLabel').textContent = pageNum + ' / ' + pageCount;
+      $('prev').disabled = pageNum <= 1; $('next').disabled = pageNum >= pageCount;
+
+      const n = files.length * Math.max(1, recipientList().length);
+      setStatus('预览：' + files[active].name + (n > 1 ? '　·　本次将生成 ' + n + ' 份' : ''), false);
+    } catch (e) {
+      if (e && e.name === 'RenderingCancelledException') return;
+      console.error(e);
+      setStatus('预览失败：' + e.message, false);
+    }
+  }
+
+  const schedule = () => { clearTimeout(timer); timer = setTimeout(renderPreview, 150); };
+
+  /* ================= 文件管理 ================= */
+
+  function renderFiles() {
+    const box = $('fileList');
+    box.innerHTML = '';
+    files.forEach((f, i) => {
+      const d = document.createElement('div');
+      d.className = 'file' + (i === active && files.length > 1 ? ' sel' : '');
+      d.innerHTML = '<span></span><em>' + (f.bytes.byteLength / 1024).toFixed(0) + ' KB</em><button title="移除">×</button>';
+      d.querySelector('span').textContent = f.name;
+      d.title = files.length > 1 ? '点击预览这一份' : '';
+      d.onclick = async () => { if (active === i) return; active = i; renderFiles(); await loadDoc(); renderPreview(); };
+      d.querySelector('button').onclick = async (e) => {
+        e.stopPropagation();
+        files.splice(i, 1);
+        active = Math.min(active, files.length - 1);
+        renderFiles();
+        if (files.length) { await loadDoc(); renderPreview(); } else resetStage();
+      };
+      box.appendChild(d);
+    });
+    $('go').disabled = !files.length;
+  }
+
+  function resetStage() {
+    pdfDoc = null;
+    $('pv').style.display = 'none'; $('empty').style.display = 'flex'; $('pager').style.display = 'none';
+    setStatus('等待文件…', false);
+  }
+
+  async function addFiles(list) {
+    showWarn('');
+    let added = 0;
+    for (const f of list) {
+      if (!/\.pdf$/i.test(f.name)) { showWarn('已跳过非 PDF 文件：' + f.name); continue; }
+      files.push({ name: f.name.replace(/\.pdf$/i, ''), bytes: new Uint8Array(await f.arrayBuffer()) });
+      added++;
+    }
+    if (!added) return;
+    active = files.length - added;
+    renderFiles();
+    try { await loadDoc(); await renderPreview(); }
+    catch (e) { setStatus('无法打开该 PDF：' + e.message, false); showWarn('无法打开该 PDF（可能已加密或损坏）：' + e.message); }
+  }
+
+  /* ================= 生成 ================= */
+
+  async function run() {
+    const o = readSettings();
+    const targets = recipientList().length ? recipientList() : [''];
+    const when = stamp(new Date());
+    const total = files.length * targets.length;
+    const entries = [], rows = [['接收方', '源文件', '输出文件', '唯一编号', '生成时间', '机构']];
+
+    $('go').disabled = true;
+    let n = 0;
+    try {
+      for (const f of files) {
+        for (const r of targets) {
+          n++;
+          setStatus('生成中 ' + n + ' / ' + total + '…', true);
+          await new Promise((res) => setTimeout(res, 0));         // 让状态刷新
+          const id = o.useId ? await makeDocId(f.name + '|' + r + '|' + o.org + '|' + Date.now() + '|' + n) : '';
+          const bytes = await watermark(f.bytes, o, r, id, when, 3);
+          const out = safeName(f.name) + (r ? '_' + safeName(r) : '') + (id ? '_' + id : '') + '.pdf';
+          entries.push({ name: out, data: bytes });
+          rows.push([r || '（通用版）', f.name + '.pdf', out, id || '—', when, o.org]);
+        }
+      }
+
+      if ($('optLedger').checked && entries.length > 0 && (targets[0] || files.length > 1)) {
+        const csv = '﻿' + rows.map((r) => r.map((c) => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join('\r\n');
+        entries.push({ name: '分发台账_' + when.slice(0, 10) + '.csv', data: new TextEncoder().encode(csv) });
+      }
+
+      if (entries.length === 1) download(new Blob([entries[0].data], { type: 'application/pdf' }), entries[0].name);
+      else download(zip(entries), 'Nexus水印_' + when.slice(0, 10) + '.zip');
+
+      setStatus('完成：已生成 ' + total + ' 份带水印文件', false);
+      renderLedger(rows);
+    } catch (e) {
+      console.error(e);
+      setStatus('生成失败：' + e.message, false);
+      showWarn('生成失败：' + e.message);
+    }
+    $('go').disabled = false;
+  }
+
+  function renderLedger(rows) {
+    if (rows.length < 2) return;
+    const el = $('ledger');
+    el.innerHTML = '<table>' + rows.slice(1).map((r) =>
+      '<tr><td>' + r[0] + '</td><td><code>' + r[3] + '</code></td><td>' + r[2] + '</td></tr>').join('') + '</table>';
+    el.style.display = 'block';
+  }
+
+  /* ================= 初始化 ================= */
+
+  COLORS.forEach(([hex, name], i) => {
+    const b = document.createElement('div');
+    b.className = 'sw' + (i === 0 ? ' on' : '');
+    b.style.background = hex; b.title = name;
+    b.onclick = () => {
+      color = hex;
+      document.querySelectorAll('.sw').forEach((s) => s.classList.remove('on'));
+      b.classList.add('on'); schedule();
+    };
+    $('swatches').appendChild(b);
+  });
+
+  const units = { opacity: '%', angle: '°', size: 'pt', density: '' };
+  Object.keys(units).forEach((k) => {
+    const el = $(k), out = $(k + 'V');
+    const sync = () => (out.value = el.value + units[k]);
+    el.addEventListener('input', () => { sync(); schedule(); });
+    sync();
+  });
+
+  ['org', 'warnText', 'recipients', 'declCustom'].forEach((k) => $(k).addEventListener('input', schedule));
+  ['optFooter', 'optCorner', 'optId'].forEach((k) => $(k).addEventListener('change', schedule));
+  $('declPreset').addEventListener('change', () => {
+    $('declCustom').style.display = $('declPreset').value === '__custom' ? 'block' : 'none';
+    schedule();
+  });
+
+  const drop = $('drop');
+  drop.onclick = () => $('fileInput').click();
+  $('fileInput').onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
+  ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
+  drop.addEventListener('drop', (e) => addFiles(e.dataTransfer.files));
+  window.addEventListener('dragover', (e) => e.preventDefault());
+  window.addEventListener('drop', (e) => e.preventDefault());
+
+  $('prev').onclick = () => { if (pageNum > 1) { pageNum--; renderPreview(); } };
+  $('next').onclick = () => { if (pageNum < pageCount) { pageNum++; renderPreview(); } };
+  $('go').onclick = run;
+  $('reset').onclick = () => {
+    files = []; active = 0; renderFiles(); resetStage(); showWarn('');
+    $('ledger').style.display = 'none'; $('recipients').value = '';
+  };
+  window.addEventListener('resize', schedule);
+
+  setTimeout(() => {
+    if (typeof PDFLib === 'undefined' || typeof pdfjsLib === 'undefined')
+      showWarn('未能加载 PDF 引擎：请确认 vendor/ 目录与本文件在一起，或联网后重新打开。');
+  }, 2000);
+})();
+</script>
+</body>
+</html>
